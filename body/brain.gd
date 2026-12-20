@@ -16,6 +16,7 @@ signal beat(bpm: float, energy: float, age: float)
 signal book(msg: Dictionary)
 signal voices(msg: Dictionary)
 signal update(msg: Dictionary)
+signal onay_requested(msg: Dictionary)
 
 const PORT := 47630
 ## Once calisan bir beyin var mi diye bu kadar bekle, yoksa baslat
@@ -144,5 +145,7 @@ func _drain() -> void:
 				voices.emit(msg)
 			"update", "update_progress":
 				update.emit(msg)
+			"onay_iste":
+				onay_requested.emit(msg)
 			"quit":
 				get_tree().quit()

@@ -123,7 +123,7 @@ function createAgyBrain({ workDir, log } = {}) {
   function spawnProcess(config) {
     killProcess();
     currentConfig = {
-      model: config.model || 'gemini-3.8-flash-medium',
+      model: config.model || 'gemini-4-hydrogen-medium',
       dirs: Array.isArray(config.dirs) ? [...config.dirs] : [],
       intro: config.intro || '',
     };
@@ -215,7 +215,7 @@ function createAgyBrain({ workDir, log } = {}) {
     }
 
     const item = queue.shift();
-    const targetModel = item.model || 'gemini-3.8-flash-medium';
+    const targetModel = item.model || 'gemini-4-hydrogen-medium';
     const targetDirs = Array.isArray(item.dirs) ? item.dirs : [];
     const targetIntro = item.intro || '';
 
@@ -278,7 +278,7 @@ function createAgyBrain({ workDir, log } = {}) {
   function ask({ model, dirs, intro, text }) {
     return new Promise((resolve, reject) => {
       queue.push({
-        model: model || 'gemini-3.8-flash-medium',
+        model: model || 'gemini-4-hydrogen-medium',
         dirs: Array.isArray(dirs) ? dirs : [],
         intro: intro || '',
         text: text || '',
@@ -294,7 +294,7 @@ function createAgyBrain({ workDir, log } = {}) {
       clearTimeout(idleTimer);
       idleTimer = null;
     }
-    const targetModel = opts.model || 'gemini-3.8-flash-medium';
+    const targetModel = opts.model || 'gemini-4-hydrogen-medium';
     const targetDirs = Array.isArray(opts.dirs) ? opts.dirs : [];
     const targetIntro = opts.intro || '';
 

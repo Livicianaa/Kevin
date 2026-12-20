@@ -31,7 +31,7 @@ const PROVIDERS := {
 	"ozel": {"label": "Ozel", "note": "provider_custom", "model": "", "url": "", "custom": true, "keys": ""},
 	"ollama": {"label": "Ollama (yerel)", "model": "qwen3:8b", "local": true,
 		"url": "http://127.0.0.1:11434/v1", "keys": "https://ollama.com/download"},
-	"agy": {"label": "Antigravity (agy)", "model": "gemini-3.8-flash-medium", "local": true,
+	"agy": {"label": "Antigravity (agy)", "model": "gemini-4-hydrogen-medium", "local": true,
 		"url": "", "keys": "https://antigravity.google"},
 	"claude": {"label": "Claude Code", "model": "haiku", "local": true, "url": "", "keys": "https://claude.com/claude-code"},
 	"opencode": {"label": "opencode", "model": "", "local": true, "url": "", "keys": "https://opencode.ai"},

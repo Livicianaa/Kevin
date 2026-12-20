@@ -36,11 +36,21 @@ function writeLog(level, ...args) {
 const origLog = console.log;
 const origWarn = console.warn;
 const origErr = console.error;
-console.log = (...args) => { origLog(...args); writeLog('INFO', ...args); };
-console.warn = (...args) => { origWarn(...args); writeLog('WARN', ...args); };
-console.error = (...args) => { origErr(...args); writeLog('ERROR', ...args); };
+function safeConsole(fn, args) {
+  try { fn(...args); } catch {}
+}
+console.log = (...args) => { safeConsole(origLog, args); writeLog('INFO', ...args); };
+console.warn = (...args) => { safeConsole(origWarn, args); writeLog('WARN', ...args); };
+console.error = (...args) => { safeConsole(origErr, args); writeLog('ERROR', ...args); };
 
-process.on('uncaughtException', (err) => console.error('[uncaughtException]', err.stack || err.message));
+for (const stream of [process.stdout, process.stderr]) {
+  if (stream && stream.on) stream.on('error', () => {});
+}
+
+process.on('uncaughtException', (err) => {
+  if (err && (err.code === 'EIO' || err.code === 'EPIPE')) return;
+  console.error('[uncaughtException]', err.stack || err.message);
+});
 process.on('unhandledRejection', (reason) => console.error('[unhandledRejection]', reason && reason.stack ? reason.stack : reason));
 
 const hypr = require('./hypr.js');
@@ -54,6 +64,7 @@ const reader = require('./reader.js');
 const { createVoices } = require('./voice.js');
 const { createAgyBrain, agyIntro, extractActions } = require('./agy-brain.js');
 const { createClaudeBrain, createOpenCodeBrain, cliAvailable } = require('./cli-brain.js');
+const { riskliMi, eylemOzeti, parseElementsFromAppState, createOnayKapisi } = require('./onay.js');
 
 // Odakta olmayan pencerede Chromium zamanlayicilari ve rAF'i kisiyor;
 // karakterin yuruyus hizi buna kurban gidiyordu.
@@ -125,6 +136,12 @@ function bodySend(event) {
   for (const sock of bodyClients) sock.write(line);
 }
 
+const onayKapisi = createOnayKapisi({
+  send: bodySend,
+  isConnected: () => bodyClients.size > 0,
+  timeoutMs: 20000,
+});
+
 function startBodyBridge() {
   const tcp = require('node:net');
   let everConnected = false;
@@ -149,6 +166,7 @@ function startBodyBridge() {
         try {
           const msg = JSON.parse(line);
           if (msg.type === 'update_install') handleUpdateInstall();
+          else if (msg.type === 'onay_cevap') onayKapisi.cevapla(msg);
           else if (VOICE_COMMANDS.has(msg.type)) handleVoiceCommand(msg);
           else if (win) win.webContents.send('body-command', msg);
         } catch {}
@@ -156,6 +174,7 @@ function startBodyBridge() {
     });
     const drop = () => {
       bodyClients.delete(sock);
+      if (bodyClients.size === 0) onayKapisi.hepsiniIptalEt('disconnected');
       // Govde kapandiysa beyin de kapansin (sahipsiz kalmasin)
       if (everConnected && bodyClients.size === 0) {
         clearTimeout(quitTimer);
@@ -430,7 +449,7 @@ const PROVIDERS = {
   agy: {
     local: true,
     agy: true,
-    defaultModel: 'gemini-3.8-flash-medium',
+    defaultModel: 'gemini-4-hydrogen-medium',
   },
   claude: {
     local: true,
@@ -469,8 +488,33 @@ function cliBrainFor(cfg) {
   return { brain: agyBrain, model: agyModelFor(cfg) };
 }
 
+let agyKnownModels = null;
+
+function agyAvailableModels() {
+  if (agyKnownModels) return agyKnownModels;
+  try {
+    const out = require('node:child_process').execFileSync('agy', ['models'], { timeout: 10000, encoding: 'utf8' });
+    agyKnownModels = out
+      .split('\n')
+      .map((l) => l.trim().split(/\s+/)[0])
+      .filter((id) => id && /^[a-zA-Z0-9._-]+$/.test(id));
+  } catch {
+    agyKnownModels = [];
+  }
+  return agyKnownModels;
+}
+
 function agyModelFor(cfg) {
   const m = String(cfg.model || '');
+  const known = agyAvailableModels();
+  if (known.length) {
+    if (known.includes(m)) return m;
+    const fallback = known.includes(PROVIDERS.agy.defaultModel)
+      ? PROVIDERS.agy.defaultModel
+      : known.find((id) => /-medium$/.test(id)) || known[0];
+    console.warn(`[agy] model "${m}" yok, "${fallback}" kullaniliyor`);
+    return fallback;
+  }
   return /-(low|medium|high|xhigh)$|^claude-|^gpt-oss/.test(m) ? m : PROVIDERS.agy.defaultModel;
 }
 
@@ -1859,7 +1903,8 @@ ipcMain.handle('chat', async (_event, history) => {
     return response.json();
   }
 
-  const agentDeadline = Date.now() + AGENT_TIME_BUDGET_MS;
+  let agentDeadline = Date.now() + AGENT_TIME_BUDGET_MS;
+  const onayCtx = { prevTool: null, prevArgs: null, elements: {}, lastAppTitle: '' };
 
   for (let step = 0; step < MAX_AGENT_STEPS; step++) {
     // Sesli kullanimda kullanici bekliyor: zincir uzarsa elindekiyle bitir.
@@ -1915,6 +1960,7 @@ ipcMain.handle('chat', async (_event, history) => {
         if (process.env.KEVIN_DEBUG) console.log('[kevin] ARAC:', call.function.name, JSON.stringify(args).slice(0, 120));
 
         let resultText;
+        let isMcpCall = false;
         try {
           if (call.function.name === 'open_url_or_app') {
             resultText = await openUrlOrApp(args.target);
@@ -1955,8 +2001,41 @@ ipcMain.handle('chat', async (_event, history) => {
           } else if (call.function.name === 'fetch_page') {
             resultText = await fetchPageTool(args.url, args.question || lastUserMessage);
           } else {
-            const result = await mcpClient.callTool({ name: call.function.name, arguments: args });
-            resultText = JSON.stringify(result.content);
+            isMcpCall = true;
+            let izinli = true;
+            if (riskliMi(call, lastUserMessage, onayCtx)) {
+              const ozet = eylemOzeti(call, lastUserMessage, onayCtx, langs.langCode(cfg));
+              const onayBasla = Date.now();
+              const onayRes = await onayKapisi.iste(ozet);
+              agentDeadline += Date.now() - onayBasla;
+              if (!onayRes.onay) {
+                izinli = false;
+                resultText = 'Kullanici iptal etti';
+                const iptalSoz = langs.langCode(cfg) === 'tr'
+                  ? (onayRes.reason === 'timeout' ? 'Süre doldu, iptal ettim.' : 'Tamam, iptal ettim.')
+                  : (onayRes.reason === 'timeout' ? 'Timed out, cancelled.' : 'Okay, cancelled.');
+                if (win) win.webContents.send('body-command', { type: 'say', text: iptalSoz });
+                onayCtx.prevTool = null;
+                onayCtx.prevArgs = null;
+              }
+            }
+            if (izinli) {
+              const result = await mcpClient.callTool({ name: call.function.name, arguments: args });
+              resultText = JSON.stringify(result.content);
+              if (call.function.name === 'get_app_state') {
+                const parsedState = parseElementsFromAppState(result.content);
+                if (Object.keys(parsedState.elements).length) onayCtx.elements = parsedState.elements;
+                if (parsedState.appTitle) onayCtx.lastAppTitle = parsedState.appTitle;
+              }
+              const appHint = args.title || args.window_title || args.app_id || args.wm_class;
+              if (appHint) onayCtx.lastAppTitle = String(appHint);
+              onayCtx.prevTool = call.function.name;
+              onayCtx.prevArgs = args;
+            }
+          }
+          if (!isMcpCall) {
+            onayCtx.prevTool = call.function.name;
+            onayCtx.prevArgs = args;
           }
         } catch (err) {
           resultText = `hata: ${err.message}`;

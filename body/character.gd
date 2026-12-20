@@ -107,6 +107,7 @@ const GETUP_DELAY := 1.0
 const GETUP_TIME := 0.9
 const SETTLE_ENERGY := 0.12
 const MAX_LYING_TIME := 4.0
+const MAX_RAGDOLL_SPEED := 35.0
 
 enum Mode { ANIMATED, RAGDOLL, GETTING_UP, LED, MENU }
 
@@ -1266,13 +1267,28 @@ func _update_ragdoll(delta: float) -> void:
 		return
 
 	released_for += delta
+	for part_body in bodies.values():
+		var lv: Vector3 = part_body.linear_velocity
+		if lv.y < -MAX_RAGDOLL_SPEED:
+			lv.y = -MAX_RAGDOLL_SPEED
+		if lv.length() > MAX_RAGDOLL_SPEED:
+			lv = lv.limit_length(MAX_RAGDOLL_SPEED)
+		part_body.linear_velocity = lv
 	# Ayaklarinin ustune dustu: yikilmasin, comelip darbeyi alsin ve ayakta kalsin
 	var body: RigidBody3D = bodies["body"]
 	var bb := body.global_transform.basis.orthonormalized()
 	if released_for > 0.1 and bb.y.y > 0.85 and body.linear_velocity.y > -1.0 and body.linear_velocity.length() < 3.0:
 		var feet := minf(_part_bottom("right_leg"), _part_bottom("left_leg"))
-		if feet - ground_y < 0.12:
+		if feet < ground_y - 0.05:
+			_lift_above_ground()
+			for part_body in bodies.values():
+				part_body.linear_velocity.y = maxf(part_body.linear_velocity.y, 0.0)
+			feet = minf(_part_bottom("right_leg"), _part_bottom("left_leg"))
+		if feet >= ground_y - 0.05 and feet - ground_y < 0.12:
 			if hard_fall and (emotes.has("u_inis_r") or emotes.has("u_inis_l")):
+				_lift_above_ground()
+				root_x = clampf(body.global_position.x, bounds.x, bounds.y)
+				_set_frozen(true)
 				mode = Mode.ANIMATED
 				anim_t = 0.0
 				_set_state("idle", 0.1)
@@ -1470,15 +1486,25 @@ func _impact_soon(body: RigidBody3D, v: Vector3) -> bool:
 ## vucut o kadar yukari. Eller/dizler zemine degiyor ama batmiyor.
 ## Kaldirma aninda ama inis yavas: her karede farkli miktarda kaldirmak
 ## karakteri "zipliyormus" gibi gosteriyordu.
+func _lift_above_ground() -> void:
+	var lowest := INF
+	for part in bodies:
+		lowest = minf(lowest, _part_bottom(part))
+	if lowest < ground_y:
+		var lift := ground_y - lowest
+		for b in bodies.values():
+			b.global_position.y += lift
+
+
 func _keep_above_ground(delta: float) -> void:
 	var lowest := INF
 	for part in bodies:
 		lowest = minf(lowest, _part_bottom(part))
-	# Gomulme aninda duzeltiliyor; havada kalma (oranlar insandan farkli)
-	# yavasca asagi cekiliyor
-	# Yukari da asagi da hiz sinirli: aninda kaldirmak "ziplama" gibi duruyordu
 	var need := ground_y - lowest
-	getup_lift = move_toward(getup_lift, need, delta * (2.5 if need > getup_lift else 1.2))
+	if need > getup_lift and need > 0.0:
+		getup_lift = need
+	else:
+		getup_lift = move_toward(getup_lift, need, delta * (2.5 if need > getup_lift else 1.2))
 	if getup_lift != 0.0:
 		for b in bodies.values():
 			b.global_position.y += getup_lift
@@ -1688,6 +1714,7 @@ const GETUP_SETTLE := 0.45
 
 
 func _begin_getup() -> void:
+	_lift_above_ground()
 	var body_xf: Transform3D = bodies["body"].global_transform
 	var bb := body_xf.basis.orthonormalized()
 	var start_local := {}

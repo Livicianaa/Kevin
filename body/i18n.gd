@@ -150,6 +150,10 @@ const T := {
 	"update_now": ["Güncelle (v%s)", "Update (v%s)", "Actualizar (v%s)", "Mettre à jour (v%s)", "Aktualisieren (v%s)", "Atualizar (v%s)", "Обновить (v%s)", "تحديث (v%s)", "अपडेट करें (v%s)", "اپ ڈیٹ کریں (v%s)", "Perbarui (v%s)"],
 	"update_downloading": ["Güncelleniyor... %%%d", "Updating... %d%%", "Actualizando... %d%%", "Mise à jour... %d%%", "Wird aktualisiert... %d%%", "Atualizando... %d%%", "Обновление... %d%%", "جارٍ التحديث... %%%d", "अपडेट हो रहा है... %d%%", "اپ ڈیٹ ہو رہا ہے... %%%d", "Memperbarui... %d%%"],
 	"update_failed": ["Güncelleme indirilemedi", "Failed to download update", "No se pudo descargar la actualización", "Échec du téléchargement de la mise à jour", "Update konnte nicht heruntergeladen werden", "Não foi possível baixar a atualização", "Не удалось скачать обновление", "تعذر تنزيل التحديث", "अपडेट डाउनलोड नहीं हो सका", "اپ ڈیٹ ڈاؤن لوڈ نہیں ہو سکی", "Gagal mengunduh pembaruan"],
+	"onay_caption": ["KEVİN · ONAY", "KEVIN · CONFIRM"],
+	"onay_hint": ["Onay: Enter Enter  -  İptal: Esc", "Confirm: Enter Enter  -  Cancel: Esc"],
+	"onay_enter_again": ["Onaylamak için tekrar Enter", "Press Enter again to confirm"],
+	"onay_default_title": ["Riskli eylem onayı", "Confirm risky action"],
 }
 
 

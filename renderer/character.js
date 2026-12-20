@@ -310,8 +310,8 @@ const VOICE_SPEAKING = 'speaking';
 const DEFAULT_WAKE_REPLIES = ['Efendim?', 'Buyur', 'Ne oldu?', 'Dinliyorum'];
 const DEFAULT_SESSION_MS = 20000;
 
-const VOICE_REPLY_TIMEOUT_MS = 40000;
-const VOICE_STUCK_MS = 50000;
+const VOICE_REPLY_TIMEOUT_MS = 65000;
+const VOICE_STUCK_MS = 75000;
 
 let voiceState = VOICE_IDLE;
 let voiceSessionTimer = null;
@@ -621,9 +621,14 @@ async function startReading(paths) {
   }
 }
 
-if (BRAIN) {
-  window.kevinAPI.onBodyCommand(async (msg) => {
-    if (msg.type === 'lang') {
+window.kevinAPI.onBodyCommand(async (msg) => {
+  if (msg.type === 'say' && msg.text) {
+    showBubble(msg.text);
+    await speak(msg.text);
+    return;
+  }
+  if (!BRAIN) return;
+  if (msg.type === 'lang') {
       // Yeni dilin sesini simdiden indirmeye basla
       window.kevinAPI.langPack();
       return;
@@ -694,8 +699,7 @@ if (BRAIN) {
       const cfg = await window.kevinAPI.getConfig();
       handleVoice(cfg.name || 'Kevin');
     }
-  });
-}
+});
 
 async function handleVoice(text) {
   if (bodyMenuOpen) return;

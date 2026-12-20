@@ -1372,7 +1372,7 @@ func _fetch_models() -> void:
 	if str(p.get("url", "")) == "":
 		if prov == "agy":
 			_set_model_status(str(p.get("label", "Antigravity (agy)")), C_INK)
-			_fill_models(["gemini-3.8-flash-medium", "gemini-3.8-flash-low", "gemini-3.8-flash-high", "gemini-4-hydrogen-medium"])
+			_fill_models(["gemini-4-hydrogen-medium", "gemini-4-hydrogen-low", "gemini-4-hydrogen-high", "gemini-4-neon-medium"])
 		elif prov == "claude" or prov == "opencode":
 			var found := _cli_models(prov)
 			if found.is_empty():

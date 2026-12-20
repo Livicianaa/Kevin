@@ -14,6 +14,8 @@ const Brain := preload("res://brain.gd")
 const Splash := preload("res://splash.gd")
 const I18n := preload("res://i18n.gd")
 const SysProfile := preload("res://sysprofile.gd")
+const Onay := preload("res://onay.gd")
+const DropTest := preload("res://drop_test.gd")
 
 ## Ekranda 1 dunya biriminin kac piksel oldugu. Karakter 2 birim boyunda.
 var PX_PER_UNIT := 118.0
@@ -68,6 +70,9 @@ var test_throw_high := false
 var test_book := false
 var book_test_clock := 0.0
 var book_test_step := 0
+var test_onay := false
+var onay_test_fired := false
+var drop_test: RefCounted = null
 var last_voices := {}
 var update_info := {}
 
@@ -107,6 +112,10 @@ func _ready() -> void:
 			test_emote = arg.substr(8)
 		elif arg == "--book-test":
 			test_book = true
+		elif arg == "--onay-test":
+			test_onay = true
+		elif arg == "--drop-test":
+			drop_test = DropTest.new()
 		elif arg.begins_with("--shots="):
 			shot_times = []
 			for v in arg.substr(8).split(","):
@@ -162,12 +171,13 @@ func _ready() -> void:
 		brain.book.connect(_on_brain_book)
 		brain.voices.connect(_on_brain_voices)
 		brain.update.connect(_on_brain_update)
+		brain.onay_requested.connect(_on_brain_onay)
 		brain.said.connect(func(t): print("[kevin] diyor: ", t))
 		brain.heard.connect(func(t): print("[kevin] duydu: ", t))
 
 	# Hyprland pencere kenarligini (ve kose yuvarlamasini) kaldir. Bu ozellikler
 	# kural dosyasiyla degil, pencere ACILDIKTAN sonra setprop ile veriliyor.
-	if OS.get_environment("HYPRLAND_INSTANCE_SIGNATURE") != "":
+	if OS.get_environment("HYPRLAND_INSTANCE_SIGNATURE") != "" and not test_offscreen:
 		get_tree().create_timer(0.6).timeout.connect(_strip_decorations)
 
 
@@ -176,7 +186,7 @@ var sys_profile := {}
 
 
 func testing_flags() -> bool:
-	return test_offscreen or test_grab != "" or test_diag or shot_prefix != "" or test_menu != "" or test_emote != "" or test_anim != "" or test_book
+	return test_offscreen or test_grab != "" or test_diag or shot_prefix != "" or test_menu != "" or test_emote != "" or test_anim != "" or test_book or test_onay or drop_test != null
 var brain: Node = null
 
 
@@ -217,8 +227,115 @@ func _on_brain_update(msg: Dictionary) -> void:
 		menu_ui.set_update(msg)
 
 
+const ONAY_GAP := -32.0
+const ONAY_EDGE := 16.0
+var onay_active := false
+var onay_layer: CanvasLayer = null
+var onay_ui: Control = null
+var onay_win_size := Vector2i.ZERO
+var onay_on_left := false
+var onay_prev_window := ""
+var onay_req_id := ""
+
+
+func _on_brain_onay(msg: Dictionary) -> void:
+	if onay_active:
+		if brain and onay_req_id != "":
+			brain.send({"type": "onay_cevap", "id": onay_req_id, "onay": false})
+		if onay_layer:
+			onay_layer.queue_free()
+			onay_layer = null
+			onay_ui = null
+	onay_layer = CanvasLayer.new()
+	onay_layer.layer = 20
+	onay_layer.scale = Vector2(xw_scale, xw_scale)
+	add_child(onay_layer)
+	onay_ui = Onay.new()
+	onay_layer.add_child(onay_ui)
+	onay_ui.build(msg, I18n.code_of(Settings.load_brain()))
+	onay_ui.decided.connect(_on_onay_decided)
+	onay_req_id = str(msg.get("id", ""))
+	onay_active = true
+	var card_sz: Vector2 = onay_ui.card_size()
+	if menu_state == MENU_CLOSED and splash_state == SPLASH_NONE:
+		var extra_w := ceili(card_sz.x + ONAY_GAP + ONAY_EDGE)
+		onay_win_size = Vector2i(WIN_SIZE.x + extra_w, maxi(WIN_SIZE.y, ceili(card_sz.y + ONAY_EDGE * 2.0)))
+		var kevin_pos := _desired_window_pos()
+		var scr := _screen_at_x(_world_to_px(_character_center()).x)
+		var space_right := float(scr.end.x) - (kevin_pos.x + float(WIN_SIZE.x))
+		var space_left := kevin_pos.x - float(scr.position.x)
+		onay_on_left = space_right < float(extra_w) and space_left >= space_right
+		DisplayServer.window_set_mouse_passthrough(PackedVector2Array())
+		_win_size(onay_win_size)
+	_update_onay_window()
+	var self_win := _hypr_self()
+	var self_addr := str(self_win.get("address", ""))
+	if onay_prev_window == "":
+		var cur_addr := _hypr_active_address()
+		if cur_addr != "" and cur_addr != self_addr:
+			onay_prev_window = cur_addr
+	if self_addr != "":
+		_hypr_focus_window("address:" + self_addr)
+	else:
+		_hypr_focus_window("pid:" + str(OS.get_process_id()))
+	if not test_offscreen:
+		DisplayServer.window_move_to_foreground()
+
+
+func _update_onay_window() -> void:
+	if not onay_active or onay_ui == null:
+		return
+	var vp := _vp()
+	var card_sz: Vector2 = onay_ui.card_size()
+	if menu_state != MENU_CLOSED or splash_state != SPLASH_NONE:
+		onay_ui.place(Vector2((vp.x - card_sz.x) * 0.5, maxf(ONAY_EDGE, (vp.y - card_sz.y) * 0.5)))
+		return
+	var kevin_pos := _desired_window_pos()
+	var scr := _screen_at_x(_world_to_px(_character_center()).x)
+	var target := Vector2.ZERO
+	if onay_on_left:
+		target.x = clampf(kevin_pos.x + float(WIN_SIZE.x) - vp.x, float(scr.position.x), maxf(float(scr.position.x), float(scr.end.x) - vp.x))
+	else:
+		target.x = clampf(kevin_pos.x, float(scr.position.x), maxf(float(scr.position.x), float(scr.end.x) - vp.x))
+	target.y = clampf(kevin_pos.y - maxf(0.0, vp.y - float(WIN_SIZE.y)), float(scr.position.y), maxf(float(scr.position.y), float(scr.end.y) - vp.y))
+	win_pos = target
+	_apply_window()
+	var card_x := ONAY_EDGE if onay_on_left else clampf(float(WIN_SIZE.x) + ONAY_GAP, ONAY_EDGE, maxf(ONAY_EDGE, vp.x - card_sz.x - ONAY_EDGE))
+	var card_y := clampf((vp.y - card_sz.y) * 0.52, ONAY_EDGE, maxf(ONAY_EDGE, vp.y - card_sz.y - ONAY_EDGE))
+	onay_ui.place(Vector2(card_x, card_y))
+
+
+func _close_onay() -> void:
+	if not onay_active:
+		return
+	onay_active = false
+	onay_req_id = ""
+	if onay_layer:
+		onay_layer.queue_free()
+		onay_layer = null
+		onay_ui = null
+	if is_inside_tree() and menu_state == MENU_CLOSED and splash_state == SPLASH_NONE:
+		_win_size(WIN_SIZE)
+		win_pos = _desired_window_pos()
+		_apply_window()
+	var prev := onay_prev_window
+	onay_prev_window = ""
+	if prev != "":
+		_hypr_focus_window("address:" + prev)
+
+
+func _on_onay_decided(req_id: String, onay: bool) -> void:
+	_close_onay()
+	if brain and req_id != "":
+		brain.send({"type": "onay_cevap", "id": req_id, "onay": onay})
+
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_PREDELETE:
+		if onay_prev_window != "":
+			var prev := onay_prev_window
+			onay_prev_window = ""
+			_hypr_focus_window("address:" + prev)
 		if brain:
 			brain.stop()
 
@@ -317,6 +434,24 @@ func _hypr_self() -> Dictionary:
 	return {}
 
 
+func _hypr_active_address() -> String:
+	if OS.get_environment("HYPRLAND_INSTANCE_SIGNATURE") == "" or test_offscreen:
+		return ""
+	var out := []
+	if OS.execute("hyprctl", ["activewindow", "-j"], out) != 0 or out.is_empty():
+		return ""
+	var data = JSON.parse_string(out[0])
+	if not (data is Dictionary):
+		return ""
+	return str(data.get("address", ""))
+
+
+func _hypr_focus_window(selector: String) -> void:
+	if selector == "" or OS.get_environment("HYPRLAND_INSTANCE_SIGNATURE") == "" or test_offscreen:
+		return
+	OS.execute("hyprctl", ["dispatch", "focuswindow", selector])
+
+
 func _vp() -> Vector2:
 	return get_viewport().get_visible_rect().size / xw_scale
 
@@ -338,7 +473,7 @@ func _mouse() -> Vector2:
 ## Degistiyse zemin ve duvarlar yeniden kurulur; Kevin yeni duzene uyar.
 func _check_screens(delta: float) -> void:
 	screen_check_t += delta
-	if screen_check_t < 4.0 or holding or character.is_ragdoll():
+	if screen_check_t < 4.0 or holding or character.is_ragdoll() or onay_active:
 		return
 	screen_check_t = 0.0
 	_read_screens()
@@ -362,21 +497,30 @@ func _check_screens(delta: float) -> void:
 ## Kevin ekranin altina gomulmus gorunuyordu. Bir parca zeminin belirgin
 ## altindaysa butun govde zeminin ustune alinir.
 func _unstick_from_floor() -> void:
-	if holding or not character.is_ragdoll():
+	if holding or character == null:
+		return
+	if character.mode == character.Mode.MENU or character.mode == character.Mode.LED:
 		return
 	var push := 0.0
-	for b in character.bodies.values():
-		var p: Vector3 = (b as Node3D).global_position
+	for part_name in character.bodies:
+		var rb: RigidBody3D = character.bodies[part_name]
+		var p: Vector3 = rb.global_position
 		var scr := _screen_at_x(p.x * PX_PER_UNIT)
 		var floor_y := (desk_rect.end.y - scr.end.y) / PX_PER_UNIT
-		push = maxf(push, floor_y - p.y)
-	if push < 0.2:
+		var bot: float = character._part_bottom(part_name)
+		push = maxf(push, floor_y - minf(p.y, bot))
+	if push <= 0.05:
 		return
+	var lift := push + (0.15 if character.is_ragdoll() and push > 0.2 else (0.02 if character.is_ragdoll() else 0.0))
 	for b in character.bodies.values():
 		var rb := b as RigidBody3D
-		rb.global_position += Vector3(0, push + 0.3, 0)
-		rb.linear_velocity = Vector3.ZERO
-		rb.angular_velocity = Vector3.ZERO
+		rb.global_position += Vector3(0, lift, 0)
+		if character.is_ragdoll():
+			if push > 0.2:
+				rb.linear_velocity = Vector3.ZERO
+				rb.angular_velocity = Vector3.ZERO
+			else:
+				rb.linear_velocity.y = maxf(rb.linear_velocity.y, 0.0)
 
 
 func _read_screens() -> void:
@@ -585,7 +729,7 @@ func _build_world_edges() -> void:
 	for r in screens:
 		var floor_y := (desk_rect.end.y - r.end.y) / PX_PER_UNIT
 		var width := r.size.x / PX_PER_UNIT
-		var depth := floor_y + 3.0
+		var depth := floor_y + 20.0
 		var body := StaticBody3D.new()
 		var shape := CollisionShape3D.new()
 		var box := BoxShape3D.new()
@@ -601,7 +745,7 @@ func _build_world_edges() -> void:
 	var left := usable_left / PX_PER_UNIT
 	var right := usable_right / PX_PER_UNIT
 	var top := (desk_rect.end.y - desk_rect.position.y) / PX_PER_UNIT
-	for e in [[Vector3(left, 0, 0), Vector3.RIGHT], [Vector3(right, 0, 0), Vector3.LEFT], [Vector3(0, top, 0), Vector3.DOWN]]:
+	for e in [[Vector3(left, 0, 0), Vector3.RIGHT], [Vector3(right, 0, 0), Vector3.LEFT], [Vector3(0, top, 0), Vector3.DOWN], [Vector3.ZERO, Vector3.UP]]:
 		var wall := StaticBody3D.new()
 		var ws := CollisionShape3D.new()
 		var plane := WorldBoundaryShape3D.new()
@@ -670,6 +814,9 @@ func _apply_window() -> void:
 
 
 func _update_window() -> void:
+	if onay_active:
+		_update_onay_window()
+		return
 	var target := _desired_window_pos()
 	# Tutarken ve dusarken hizli, yururken yumusak takip
 	var k := 1.0 if holding or character.is_ragdoll() else FOLLOW
@@ -701,6 +848,12 @@ var led := false
 var led_body: RigidBody3D = null
 var last_led_target := Vector3.INF
 var led_speed := 0.0
+
+
+func _input(event: InputEvent) -> void:
+	if onay_active and onay_ui != null:
+		if onay_ui.handle_input(event):
+			get_viewport().set_input_as_handled()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -826,7 +979,9 @@ func _physics_process(delta: float) -> void:
 		if test_grab == "":
 			var m := _mouse_world() + grab_offset
 			var z := holder_target.z
-			holder_target = Vector3(m.x, maxf(m.y, 0.1), z)
+			var scr := _screen_at_x(m.x * PX_PER_UNIT)
+			var min_y := (desk_rect.end.y - scr.end.y) / PX_PER_UNIT + 0.15
+			holder_target = Vector3(m.x, maxf(m.y, min_y), z)
 			# Fare birakildiysa (pencere disinda birakilmis olabilir)
 			if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 				_release()
@@ -835,7 +990,13 @@ func _physics_process(delta: float) -> void:
 	if not led:
 		character.look_point = mw
 
-	if test_grab != "":
+	if splash_state == SPLASH_NONE and menu_state == MENU_CLOSED:
+		_update_character_screen()
+		_unstick_from_floor()
+
+	if drop_test != null:
+		drop_test.step(self, delta)
+	elif test_grab != "":
 		_run_grab_test(delta)
 	elif test_diag:
 		test_time += delta
@@ -924,7 +1085,10 @@ func _on_viewport_resized() -> void:
 	if menu_state == MENU_RESIZING:
 		_place_growing_window(vp)
 	elif menu_state == MENU_CLOSED:
-		_apply_window()
+		if onay_active:
+			_update_onay_window()
+		else:
+			_apply_window()
 
 
 func _close_menu() -> void:
@@ -1338,6 +1502,8 @@ func _process(delta: float) -> void:
 			print("MENU t=%.2f durum=%d k=%.2f vp=%s mod=%d" % [test_menu_clock, menu_state, menu_k, str(_vp()), character.mode])
 	if menu_state != MENU_CLOSED:
 		_update_menu(delta)
+		if onay_active:
+			_update_onay_window()
 		_process_shots(delta)
 		return
 	if onboard_tab != "" and character.mode == 0:
@@ -1366,6 +1532,15 @@ func _process(delta: float) -> void:
 		elif book_test_step == 3 and book_test_clock >= 6.0:
 			book_test_step = 4
 			character.on_book({"type": "book", "state": "close"})
+	if test_onay and not onay_test_fired and character.mode == 0:
+		onay_test_fired = true
+		_on_brain_onay({
+			"type": "onay_iste",
+			"id": "test-1",
+			"baslik": "Discord'a gönder: 'selam'",
+			"detay": "Enter ile gönderilecek",
+			"sure": 20,
+		})
 	_update_window()
 	_update_mouse_passthrough(delta)
 	_process_shots(delta)
@@ -1383,7 +1558,7 @@ func _update_mouse_passthrough(delta: float) -> void:
 		return
 	passthrough_clock = 0.0
 
-	if holding:
+	if holding or onay_active:
 		DisplayServer.window_set_mouse_passthrough(PackedVector2Array())
 		return
 
